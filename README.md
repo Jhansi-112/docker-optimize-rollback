@@ -1,627 +1,352 @@
-<h1 align="center">🐳 Docker Image Optimization, Tagging &amp; Rollback</h1>
-<h3 align="center">Jhansi Bukke · DevOps Engineer</h3>
-<p align="center">
-<a href="https://hub.docker.com/r/jhansi977/flask-api"><img src="https://img.shields.io/badge/Docker_Hub-jhansi977%2Fflask--api-2496ED?style=for-the-badge&logo=docker&logoColor=white" alt="Docker Hub"></a>
-<img src="https://img.shields.io/badge/Image_size-1.72GB_%E2%86%92_190MB-16a34a?style=for-the-badge" alt="Image size">
-<img src="https://img.shields.io/badge/Rollback-v2_%E2%86%92_v1-db2777?style=for-the-badge" alt="Rollback">
-</p>
+# AWS Terraform Multi-Environment Infrastructure
 
-<p align="center"><img src="docs/architecture.svg" alt="Animated project flow: code, multi-stage build, Docker Hub, deploy v1, v2 fails, rollback" width="100%"></p>
+An AWS practice project built with Terraform: reusable modules, a dev environment, remote state in S3, and a simple single-folder setup (`standalone`).
 
-**Contents:** [Goal](#-goal-and-purpose) · [Theory](#-theory-in-simple-words) · [Flow](#-project-flow) · [Structure](#-project-structure) · [Steps 1–10](#-build-it-step-by-step) · [Containers & exec](#-practical-a-two-containers-from-one-image) · [CMD, ENTRYPOINT, COPY, ADD](#-practical-b-cmd-vs-entrypoint-and-copy-vs-add) · [Troubleshooting](#-troubleshooting-log) · [Results](#-results)
+- **Region:** ap-south-1 (Mumbai)
+- **Tools used:** Terraform 1.16.5, AWS CLI 2.37.10, Git 2.53.0, VS Code with Ubuntu (WSL)
+- **Detailed notes:** the `docs/` folder
 
----
-<p align="center"><img src="docs/banners/goal.svg" alt="Goal and Purpose" width="100%"></p>
+I started from reference code, built my own repository, and made changes and fixes for my AWS setup. This is a learning project, not a production system. Practice resources are destroyed after use.
 
-## 🎯 Goal and purpose
+## Contents
+1. [Architecture](#architecture)
+2. [Project structure](#project-structure)
+3. [Core theory](#core-theory)
+4. [Before you run](#before-you-run)
+5. [Steps 1 to 14](#steps-1-to-14)
+6. [Troubleshooting](#troubleshooting)
+7. [Security](#security)
+8. [Limits and next improvements](#limits-and-next-improvements)
 
-I took a small Python Flask API and ran it through a release cycle the way a DevOps engineer would.
+## Architecture
 
-| Goal | Why it matters in real work |
-|---|---|
-| Make the image small | Faster push and pull, less storage, fewer packages that can carry security issues |
-| Version every release | Anyone can tell which code is inside an image |
-| Break a release on purpose | Practise finding the fault from logs, not from guesses |
-| Roll back quickly | Users get a working app again before the bug is fixed |
-
----
-<p align="center"><img src="docs/banners/theory.svg" alt="Theory" width="100%"></p>
-
-## 📘 Theory in simple words
-
-| Term | Meaning |
-|---|---|
-| **Dockerfile** | The recipe to build an image |
-| **Image** | The packed app with everything it needs |
-| **Container** | A running copy of an image |
-| **Base image** | The starting layer. `slim` carries far fewer tools than the full image |
-| **Multi-stage build** | One stage installs, a second clean stage keeps only what is needed to run |
-| **`.dockerignore`** | Files Docker must not send into the build |
-| **Tag** | A name on an image, such as `v1`, `latest` or a Git commit ID |
-| **Registry** | The store for images. Here it is Docker Hub |
-| **Port mapping** | `-p host:container` connects your machine to the app inside |
-| **Rollback** | Run the last good tag again. No rebuild |
-
----
-<p align="center"><img src="docs/banners/flow.svg" alt="Project Flow" width="100%"></p>
-
-## 🔁 Project flow
-
-```mermaid
-flowchart LR
-    A["👩‍💻 Code<br/>Flask + Git"] --> B["🏗️ Build<br/>multi-stage"]
-    B --> C["🏷️ Tag<br/>v1 · latest · SHA"]
-    C --> D["☁️ Docker Hub"]
-    D --> E["🚀 Deploy v1"]
-    E --> F["⚠️ Release v2<br/>wrong port"]
-    F --> G["🔍 docker logs"]
-    G --> H["⏪ Roll back to v1"]
-    H --> I["🛠️ Fix code<br/>commit + push"]
-    classDef p fill:#7c3aed,color:#fff,stroke:#fff
-    classDef b fill:#0369a1,color:#fff,stroke:#fff
-    classDef g fill:#15803d,color:#fff,stroke:#fff
-    classDef r fill:#b91c1c,color:#fff,stroke:#fff
-    class A,B,C p
-    class D,G b
-    class E,H,I g
-    class F r
+### Dev environment (30 resources)
 ```
-
-**Tools:** Docker · Docker Hub · Git · GitHub · Ubuntu (WSL) · VS Code · Jira
-
-## 🗂 Project structure
-
-```text
-docker-optimize-rollback/
-├── backend/
-│   ├── app.py                  # Flask API, port 5000
-│   ├── Dockerfile              # Optimized: python:3.10-slim
-│   ├── Dockerfile.single       # Before: full image + extra tools
-│   ├── Dockerfile.multistage   # Build stage + small runtime stage
-│   ├── Dockerfile.entrypoint   # CMD vs ENTRYPOINT practical
-│   └── .dockerignore
-├── labs/copy-add/              # COPY vs ADD practical
-├── docs/                       # Architecture, banners, screenshots, notes
-├── Frontend/ and other files   # Trainer's class files, not part of this project
-└── README.md
+User -> ALB (port 80, public subnets) -> Target group -> App servers (port 8080, private subnets)
+App servers -> NAT gateway -> Internet gateway -> Internet
 ```
-
----
-<p align="center"><img src="docs/banners/steps.svg" alt="Build It Step by Step" width="100%"></p>
-
-## 🧱 Build it step by step
-
-Yellow boxes mark my commands and results. Red boxes mark errors.
-
-### Step 1 · Check the tools
-
-**Why:** Confirm Docker and Git work before starting.
-
-```bash
-docker --version
-git --version
-docker run hello-world
-```
-
-<p align="center"><img src="docs/screenshots/step1-tool-versions.png" alt="Docker and Git versions" width="95%"><br><sub>📸 Docker and Git versions</sub></p>
-
-<p align="center"><img src="docs/screenshots/step1-hello-world.png" alt="hello-world proves Docker can pull and run" width="95%"><br><sub>📸 hello-world proves Docker can pull and run</sub></p>
-
-✅ **Result:** Docker 29.9.3 and Git 2.53.0 are ready.
-
----
-
-### Step 2 · Accounts and variables
-
-**Why:** I need a registry for images and a repository for code. Variables save retyping usernames. Access tokens are used instead of passwords and are never stored in the repo.
-
-```bash
-export DH=<dockerhub-username>
-export GH=<github-username>
-echo $DH $GH
-```
-
-<p align="center"><img src="docs/screenshots/step2-usernames.png" alt="Usernames set in the terminal. The Docker value here still has the "your_" prefix, which caused the push error in Step 6" width="95%"><br><sub>📸 Usernames set in the terminal. The Docker value here still has the "your_" prefix, which caused the push error in Step 6</sub></p>
-
-<p align="center"><img src="docs/screenshots/step2-empty-github-repo.png" alt="Empty public GitHub repository" width="95%"><br><sub>📸 Empty public GitHub repository</sub></p>
-
-✅ **Result:** Accounts and an empty repository are ready.
-
----
-
-### Step 3 · Get the app into my own repository
-
-**Why:** I started from my trainer's sample app, removed its Git history and linked the folder to my GitHub repository.
-
-```bash
-cd ~
-git clone https://github.com/ankit20000/Docker.git docker-optimize-rollback
-cd docker-optimize-rollback
-rm -rf .git
-rm README.md
-touch README.md
-git init
-git branch -M main
-git remote add origin https://github.com/Jhansi-112/docker-optimize-rollback.git
-git config --global user.name "Jhansi Bukke"
-git config --global user.email "<my-email>"
-code .
-```
-
-<p align="center"><img src="docs/screenshots/step3-clone-and-setup.png" alt="Clone and Git setup" width="95%"><br><sub>📸 Clone and Git setup</sub></p>
-
-<p align="center"><img src="docs/screenshots/step3-backend-files.png" alt="backend folder with app.py and Dockerfile" width="95%"><br><sub>📸 backend folder with app.py and Dockerfile</sub></p>
-
-✅ **Result:** The project is now my own Git repository. I replaced the trainer's README with mine.
-
----
-
-### Step 4 · Write the Dockerfiles
-
-**Why:** To prove an image got smaller, I need a heavy "before" file, an optimized file and a multi-stage file for the same app.
-
-```bash
-cd ~/docker-optimize-rollback/backend
-
-cat > Dockerfile.single <<'EOF'
-FROM python:3.10
-WORKDIR /app
-COPY . .
-RUN apt update && apt install -y gcc vim curl
-RUN pip install flask
-CMD ["python", "app.py"]
-EOF
-
-cat > Dockerfile.multistage <<'EOF'
-# ---- Build stage ----
-FROM python:3.10 AS builder
-WORKDIR /build
-RUN pip install --no-cache-dir \
-    --prefix=/install flask
-
-# ---- Runtime stage ----
-FROM python:3.10-slim
-WORKDIR /app
-COPY --from=builder /install /usr/local
-COPY app.py .
-CMD ["python", "app.py"]
-EOF
-
-cat > .dockerignore <<'EOF'
-.git
-__pycache__
-*.pyc
-.env
-README.md
-EOF
-
-ls -a
-```
-
-<p align="center"><img src="docs/screenshots/step4-create-dockerfiles.png" alt="Creating the two new Dockerfiles" width="95%"><br><sub>📸 Creating the two new Dockerfiles</sub></p>
-
-<p align="center"><img src="docs/screenshots/step4-create-dockerignore.png" alt="Creating .dockerignore" width="95%"><br><sub>📸 Creating .dockerignore</sub></p>
-
-<p align="center"><img src="docs/screenshots/step4-verify-files.png" alt="All files present" width="95%"><br><sub>📸 All files present</sub></p>
-
-<p align="center"><img src="docs/screenshots/step4-verify-dockerignore.png" alt="Checking the file contents" width="95%"><br><sub>📸 Checking the file contents</sub></p>
-
-✅ **Result:** Three Dockerfiles and `.dockerignore` are in place. The optimized `Dockerfile` came with the sample app: `python:3.10-slim`, copy `app.py`, install Flask, `EXPOSE 5000`.
-
----
-
-### Step 5 · Build and compare sizes
-
-**Why:** Measure, do not assume.
-
-```bash
-docker build -f Dockerfile.single     -t flask-api:single .
-docker build -f Dockerfile            -t flask-api:optimized .
-docker build -f Dockerfile.multistage -t flask-api:multistage .
-docker images flask-api
-
-docker run -d --name test -p 5000:5000 flask-api:multistage
-curl localhost:5000
-docker stop test && docker rm test
-```
-
-<p align="center"><img src="docs/screenshots/step5a-build-single-start.png" alt="Building the single-stage image" width="95%"><br><sub>📸 Building the single-stage image</sub></p>
-
-<p align="center"><img src="docs/screenshots/step5b-build-single-done.png" alt="Single-stage build finished" width="95%"><br><sub>📸 Single-stage build finished</sub></p>
-
-<p align="center"><img src="docs/screenshots/step5c-build-optimized-done.png" alt="Optimized build finished" width="95%"><br><sub>📸 Optimized build finished</sub></p>
-
-<p align="center"><img src="docs/screenshots/step5d-build-multistage-done.png" alt="Multi-stage build finished" width="95%"><br><sub>📸 Multi-stage build finished</sub></p>
-
-<p align="center"><img src="docs/screenshots/step5e-image-size-comparison.png" alt="Image size comparison" width="95%"><br><sub>📸 Image size comparison</sub></p>
-
-<p align="center"><img src="docs/screenshots/step5f-run-and-test.png" alt="Test container answers" width="95%"><br><sub>📸 Test container answers</sub></p>
-
-<p align="center"><img src="docs/screenshots/step5g-browser-test.png" alt="Same answer in the browser" width="95%"><br><sub>📸 Same answer in the browser</sub></p>
-
-✅ **Result:** 
-
-| Image | Size on disk | Compressed |
+| Module | Resources | What it creates |
 |---|---|---|
-| `flask-api:single` | **1.72 GB** | 446 MB |
-| `flask-api:optimized` | **204 MB** | 49.9 MB |
-| `flask-api:multistage` | **190 MB** | 46.4 MB |
+| network | 18 | VPC, 3 public and 3 private subnets, internet gateway, Elastic IP, NAT gateway, 2 route tables, 6 associations |
+| security | 6 | IAM role, policy, policy attachment, instance profile, 2 security groups |
+| alb | 3 | Application Load Balancer, target group, HTTP listener |
+| compute | 3 | Launch template, Auto Scaling Group (min 1, desired 2, max 4), CPU target tracking at 60% |
 
-The base image made the biggest difference. Multi-stage saved another 14 MB, a small gain because Flask is a small app.
+### Standalone (7 resources)
+```
+Browser -> Internet -> Internet gateway -> EC2 web server (port 80, public subnet)
+```
+VPC, public subnet, internet gateway, route table, route table association, security group and one EC2 server.
 
----
-
-### Step 6 · Commit, tag and push v1
-
-**Why:** The Git commit ID as a tag ties an image to the exact code. `docker tag` adds a name to the same image and copies nothing.
-
-```bash
-cd ~/docker-optimize-rollback
-git status
-git add .
-git commit -m "v1: Flask API with single, optimized and multi-stage Dockerfiles"
-SHA=$(git rev-parse --short HEAD)        # 7f38730
-
-cd backend
-docker login -u $DH                       # password = access token
-docker build -f Dockerfile.multistage -t $DH/flask-api:v1 .
-docker tag $DH/flask-api:v1 $DH/flask-api:latest
-docker tag $DH/flask-api:v1 $DH/flask-api:$SHA
-docker images $DH/flask-api
-docker push $DH/flask-api:v1              # failed: wrong username
-
-# fix
-docker info | grep -i username
-export DH=jhansi977
-docker login -u $DH
-docker tag flask-api:multistage $DH/flask-api:v1
-docker tag flask-api:multistage $DH/flask-api:latest
-docker tag flask-api:multistage $DH/flask-api:$SHA
-docker push $DH/flask-api:v1
-docker push $DH/flask-api:latest
-docker push $DH/flask-api:$SHA
-docker rmi your_jhansi977/flask-api:v1 your_jhansi977/flask-api:latest your_jhansi977/flask-api:7f38730
+## Project structure
+```
+modules/
+  backend-bootstrap/   state bucket and lock table (run once)
+  network/
+  security/
+  alb/
+  compute/
+envs/
+  dev/                 root module that calls the 4 modules
+  import-demo/         terraform import practice
+standalone/            single-folder setup without modules
+docs/                  step-by-step notes
 ```
 
-<p align="center"><img src="docs/screenshots/step6a-git-status-commit.png" alt="First commit" width="95%"><br><sub>📸 First commit</sub></p>
-
-<p align="center"><img src="docs/screenshots/step6b-commit-and-sha.png" alt="Commit 7f38730 and its short SHA" width="95%"><br><sub>📸 Commit 7f38730 and its short SHA</sub></p>
-
-<p align="center"><img src="docs/screenshots/step6c-sha-and-docker-login.png" alt="Docker Hub login" width="95%"><br><sub>📸 Docker Hub login</sub></p>
-
-<p align="center"><img src="docs/screenshots/step6d-build-v1.png" alt="Building v1" width="95%"><br><sub>📸 Building v1</sub></p>
-
-<p align="center"><img src="docs/screenshots/step6e-tag-and-push-error.png" alt="❌ Push access denied: the image name had the wrong username" width="95%"><br><sub>📸 ❌ Push access denied: the image name had the wrong username</sub></p>
-
-<p align="center"><img src="docs/screenshots/step6f-find-username-and-fix.png" alt="Finding the real username" width="95%"><br><sub>📸 Finding the real username</sub></p>
-
-<p align="center"><img src="docs/screenshots/step6g-login-and-retag.png" alt="Login and re-tag" width="95%"><br><sub>📸 Login and re-tag</sub></p>
-
-<p align="center"><img src="docs/screenshots/step6h-push-v1-latest.png" alt="Pushing v1 and latest" width="95%"><br><sub>📸 Pushing v1 and latest</sub></p>
-
-<p align="center"><img src="docs/screenshots/step6i-push-sha-and-cleanup.png" alt="Pushing the SHA tag and removing wrong names" width="95%"><br><sub>📸 Pushing the SHA tag and removing wrong names</sub></p>
-
-<p align="center"><img src="docs/screenshots/step6j-docker-hub-repo.png" alt="Repository on Docker Hub" width="95%"><br><sub>📸 Repository on Docker Hub</sub></p>
-
-<p align="center"><img src="docs/screenshots/step6k-docker-hub-tags.png" alt="Three tags on Docker Hub (the "0 tag(s)" text is a display delay)" width="95%"><br><sub>📸 Three tags on Docker Hub (the "0 tag(s)" text is a display delay)</sub></p>
-
-✅ **Result:** `v1`, `latest` and `7f38730` are on Docker Hub.
-
----
-
-### Step 7 · Deploy v1
-
-**Why:** Run the exact version from the registry tag.
-
-```bash
-cd ~/docker-optimize-rollback/backend
-export DH=jhansi977
-docker rm -f api
-docker run -d --name api -p 5000:5000 $DH/flask-api:v1
-docker ps
-curl localhost:5000
-```
-
-<p align="center"><img src="docs/screenshots/step7a-deploy-v1.png" alt="v1 running" width="95%"><br><sub>📸 v1 running</sub></p>
-
-<p align="center"><img src="docs/screenshots/step7b-browser-v1.png" alt="v1 in the browser" width="95%"><br><sub>📸 v1 in the browser</sub></p>
-
-✅ **Result:** The app answers `Hello from Backend API`.
-
----
-
-### Step 8 · Release v2 and watch it fail
-
-**Why:** I changed the message and also changed the port from 5000 to 5001, to simulate a bad release.
-
-```bash
-sed -i 's/Hello from Backend API/Hello from Backend API v2/; s/port=5000/port=5001/' app.py
-git diff app.py
-cd ~/docker-optimize-rollback
-git add .
-git commit -m "v2: new message, port changed by mistake"
-SHA2=$(git rev-parse --short HEAD)        # 5729d8e
-cd backend
-docker build -f Dockerfile.multistage -t $DH/flask-api:v2 .
-docker tag $DH/flask-api:v2 $DH/flask-api:latest
-docker tag $DH/flask-api:v2 $DH/flask-api:$SHA2
-docker push $DH/flask-api:v2
-docker push $DH/flask-api:latest
-docker push $DH/flask-api:$SHA2
-
-docker stop api && docker rm api
-docker run -d --name api -p 5000:5000 $DH/flask-api:v2
-docker ps
-curl localhost:5000
-docker logs api
-```
-
-<p align="center"><img src="docs/screenshots/step8a-change-code-v2.png" alt="Changing the code" width="95%"><br><sub>📸 Changing the code</sub></p>
-
-<p align="center"><img src="docs/screenshots/step8b-git-diff.png" alt="git diff shows both changes" width="95%"><br><sub>📸 git diff shows both changes</sub></p>
-
-<p align="center"><img src="docs/screenshots/step8c-commit-and-build-v2.png" alt="Commit 5729d8e and v2 build" width="95%"><br><sub>📸 Commit 5729d8e and v2 build</sub></p>
-
-<p align="center"><img src="docs/screenshots/step8d-tag-and-push-v2.png" alt="Tag and push v2" width="95%"><br><sub>📸 Tag and push v2</sub></p>
-
-<p align="center"><img src="docs/screenshots/step8e-push-sha2.png" alt="Pushing the SHA tag" width="95%"><br><sub>📸 Pushing the SHA tag</sub></p>
-
-<p align="center"><img src="docs/screenshots/step8f-docker-hub-5-tags.png" alt="Five tags on Docker Hub (the count text lags behind the table)" width="95%"><br><sub>📸 Five tags on Docker Hub (the count text lags behind the table)</sub></p>
-
-<p align="center"><img src="docs/screenshots/step8g-v2-failure.png" alt="❌ Container is Up, but curl fails. Logs show port 5001" width="95%"><br><sub>📸 ❌ Container is Up, but curl fails. Logs show port 5001</sub></p>
-
-<p align="center"><img src="docs/screenshots/step8h-browser-v2-failure.png" alt="❌ Browser: ERR_EMPTY_RESPONSE" width="95%"><br><sub>📸 ❌ Browser: ERR_EMPTY_RESPONSE</sub></p>
-
-✅ **Result:** `docker ps` said **Up**, but the app did not answer:
-
-```text
-curl: (56) Recv failure: Connection reset by peer
-Running on http://172.17.0.2:5001
-```
-
-**Root cause:** Docker forwarded to container port 5000, while the app listened on 5001.
-
----
-
-### Step 9 · Roll back to v1, then fix the code
-
-**Why:** Restore service first, fix second.
-
-```bash
-docker stop api && docker rm api
-docker run -d --name api -p 5000:5000 $DH/flask-api:v1
-docker ps
-curl localhost:5000
-docker logs api
-
-sed -i 's/port=5001/port=5000/' app.py
-cat app.py
-cd ~/docker-optimize-rollback
-git add .
-git commit -m "fix: restore app port to 5000 after v2 rollback"
-git log --oneline
-```
-
-<p align="center"><img src="docs/screenshots/step9a-rollback-to-v1.png" alt="⏪ Rollback to v1" width="95%"><br><sub>📸 ⏪ Rollback to v1</sub></p>
-
-<p align="center"><img src="docs/screenshots/step9b-logs-after-rollback.png" alt="Logs show port 5000 and HTTP 200" width="95%"><br><sub>📸 Logs show port 5000 and HTTP 200</sub></p>
-
-<p align="center"><img src="docs/screenshots/step9c-browser-v1-back.png" alt="Service is back" width="95%"><br><sub>📸 Service is back</sub></p>
-
-<p align="center"><img src="docs/screenshots/step9d-fix-port-and-commit.png" alt="Port fixed and committed" width="95%"><br><sub>📸 Port fixed and committed</sub></p>
-
-<p align="center"><img src="docs/screenshots/step9e-git-log-and-running.png" alt="History, with v1 still running" width="95%"><br><sub>📸 History, with v1 still running</sub></p>
-
-✅ **Result:** Service returned with no rebuild and no code change. The fix went into Git as `064e9c6`.
-
----
-
-### Step 10 · Document and push to GitHub
-
-**Why:** Code and documentation belong together. A stopped container can be started again later.
-
-```bash
-docker stop api
-cd ~/docker-optimize-rollback
-git remote -v
-git status
-git add .
-git commit -m "Add portfolio README with optimization, tagging, failure and rollback"
-git log --oneline
-git push -u origin main
-```
-
-<p align="center"><img src="docs/screenshots/step10a-commit-readme.png" alt="README committed" width="95%"><br><sub>📸 README committed</sub></p>
-
-<p align="center"><img src="docs/screenshots/step10b-git-push.png" alt="Pushing to GitHub" width="95%"><br><sub>📸 Pushing to GitHub</sub></p>
-
-<p align="center"><img src="docs/screenshots/step10c-push-complete.png" alt="Branch main is on GitHub" width="95%"><br><sub>📸 Branch main is on GitHub</sub></p>
-
-✅ **Result:** The project is published.
-
----
-
-<p align="center"><img src="docs/banners/parta.svg" alt="Practical A: Containers" width="100%"></p>
-
-## 📦 Practical A: two containers from one image
-
-### A1 · Run two containers
-
-**Why:** One image can run many containers. They can share a container port, but each needs its own host port.
-
-```bash
-docker ps
-docker images
-docker run -d --name api -p 5000:5000 $DH/flask-api:v1     # name conflict
-docker rm api
-docker run -d --name api  -p 5000:5000 $DH/flask-api:v1
-docker run -d --name api2 -p 5001:5000 $DH/flask-api:v1
-docker ps
-curl localhost:5000
-curl localhost:5001
-```
-
-<p align="center"><img src="docs/screenshots/partA1-name-conflict.png" alt="❌ The stopped api container still owned the name" width="95%"><br><sub>📸 ❌ The stopped api container still owned the name</sub></p>
-
-<p align="center"><img src="docs/screenshots/partA2-fix-and-two-containers.png" alt="Removed it and started both" width="95%"><br><sub>📸 Removed it and started both</sub></p>
-
-<p align="center"><img src="docs/screenshots/partA3-both-running-curl.png" alt="Both Up, both answer" width="95%"><br><sub>📸 Both Up, both answer</sub></p>
-
-<p align="center"><img src="docs/screenshots/partA5-browser-5000-v1.png" alt="Port 5000" width="95%"><br><sub>📸 Port 5000</sub></p>
-
-<p align="center"><img src="docs/screenshots/partA6-browser-5001-v1.png" alt="Port 5001" width="95%"><br><sub>📸 Port 5001</sub></p>
-
-✅ **Result:** Two independent containers from one v1 image.
-
----
-
-### A2 · Look inside with docker exec
-
-**Why:** Debug a running container without stopping it.
-
-```bash
-docker exec -it api /bin/bash
-pwd
-ls
-whoami
-python --version
-ping -c 1 localhost
-exit
-docker exec api cat app.py
-docker exec api2 whoami
-docker exec api2 ls /app
-```
-
-<p align="center"><img src="docs/screenshots/partA4-docker-exec.png" alt="Inside the container" width="95%"><br><sub>📸 Inside the container</sub></p>
-
-<p align="center"><img src="docs/screenshots/partA7-exec-one-line.png" alt="One-line commands without logging in" width="95%"><br><sub>📸 One-line commands without logging in</sub></p>
-
-✅ **Result:** Working folder `/app`, user `root` (the Dockerfile has no `USER` line), Python 3.10.22. `ping` is not installed in the slim image.
-
----
-
-### A3 · Save the notes to GitHub
-
-**Why:** Keep a record next to the code.
-
-```bash
-git add docs/part-a-two-containers-exec.md
-git commit -m "Add Part A notes: two containers and docker exec"
-git push
-```
-
-<p align="center"><img src="docs/screenshots/partA8-commit-and-push.png" alt="Commit and push" width="95%"><br><sub>📸 Commit and push</sub></p>
-
-<p align="center"><img src="docs/screenshots/partA9-git-history.png" alt="Git history" width="95%"><br><sub>📸 Git history</sub></p>
-
-✅ **Result:** Commit `b26fe51`. [Read the notes](docs/part-a-two-containers-exec.md).
-
----
-
-<p align="center"><img src="docs/banners/partb.svg" alt="Practical B: Instructions" width="100%"></p>
-
-## ⚙️ Practical B: CMD vs ENTRYPOINT and COPY vs ADD
-
-### B1 · CMD is a default you can replace
-
-**Why:** Anything typed after the image name replaces CMD.
-
-```bash
-grep -n -E "CMD|ENTRYPOINT" Dockerfile.multistage
-docker run --rm $DH/flask-api:v1 python --version
-docker run --rm $DH/flask-api:v1 ls /app
-```
-
-<p align="center"><img src="docs/screenshots/partB1-cmd-override.png" alt="CMD replaced, then Dockerfile.entrypoint created" width="95%"><br><sub>📸 CMD replaced, then Dockerfile.entrypoint created</sub></p>
-
-✅ **Result:** Both commands ran instead of the Flask app.
-
----
-
-### B2 · ENTRYPOINT stays fixed
-
-**Why:** Words typed after the image name are added to ENTRYPOINT.
-
-```bash
-sed 's/^CMD .*/ENTRYPOINT ["python"]\nCMD ["app.py"]/' Dockerfile.multistage > Dockerfile.entrypoint
-grep -n -E "CMD|ENTRYPOINT" Dockerfile.entrypoint
-docker build -f Dockerfile.entrypoint -t flask-entry .
-docker run --rm flask-entry --version
-docker run --rm flask-entry ls /app
-docker run -d --name api3 -p 5002:5000 flask-entry
-docker ps
-curl localhost:5002
-docker rm -f api3
-```
-
-<p align="center"><img src="docs/screenshots/partB2-build-entrypoint.png" alt="flask-entry built" width="95%"><br><sub>📸 flask-entry built</sub></p>
-
-<p align="center"><img src="docs/screenshots/partB3-entrypoint-test.png" alt="--version works, ls fails, default run starts the app" width="95%"><br><sub>📸 --version works, ls fails, default run starts the app</sub></p>
-
-<p align="center"><img src="docs/screenshots/partB4-browser-5002.png" alt="App on port 5002" width="95%"><br><sub>📸 App on port 5002</sub></p>
-
-<p align="center"><img src="docs/screenshots/partB5-remove-api3.png" alt="Test container removed" width="95%"><br><sub>📸 Test container removed</sub></p>
-
-✅ **Result:** `ls /app` failed with `can't open file '/app/ls'`, because Docker ran `python ls /app`. The answer says **v2** because this image was built from the current code, which keeps the new message.
-
----
-
-### B3 · COPY vs ADD
-
-**Why:** COPY copies files as they are. ADD also unpacks a local archive.
-
-```bash
-mkdir -p ~/docker-optimize-rollback/labs/copy-add
-cd ~/docker-optimize-rollback/labs/copy-add
-cp ~/docker-optimize-rollback/backend/app.py .
-tar -czf app.tar.gz app.py
-
-cat > Dockerfile <<'EOF'
-FROM python:3.10-slim
-COPY app.py /copy/app.py
-COPY app.tar.gz /copy/app.tar.gz
-ADD app.tar.gz /add/
-EOF
-
-docker build -t lab-copyadd .
-docker run --rm lab-copyadd ls -l /copy /add
-```
-
-<p align="center"><img src="docs/screenshots/partB6-copy-add-files.png" alt="Preparing the files" width="95%"><br><sub>📸 Preparing the files</sub></p>
-
-<p align="center"><img src="docs/screenshots/partB7-copy-vs-add-result.png" alt="COPY kept the archive packed, ADD unpacked it" width="95%"><br><sub>📸 COPY kept the archive packed, ADD unpacked it</sub></p>
-
-✅ **Result:** I use **COPY** by default, and **ADD** only when a local archive must be unpacked.
-
----
-
-<p align="center"><img src="docs/banners/trouble.svg" alt="Troubleshooting Log" width="100%"></p>
-
-## 🛠 Troubleshooting log
-
-| # | Problem | How I found it | Cause | Fix | Lesson |
-|---|---|---|---|---|---|
-| 1 | `push access denied ... insufficient_scope` | Image names showed `your_jhansi977` | A placeholder prefix stayed in `$DH` | `docker info`, correct `$DH`, re-tag, push | Check variables and image names before pushing |
-| 2 | v2 was **Up** but did not answer | `curl`, then `docker logs api` | App on 5001, mapping to 5000 | Rolled back to v1, then fixed the code | A running container is not always a working app |
-| 3 | `container name "/api" is already in use` | Error from `docker run` | Stopped container still existed | `docker rm api` | Stopping does not remove a container |
-
-`latest` moved to v2 when I pushed it, so it still points to the broken release. Deploy a fixed tag such as `v1` or a Git SHA, not `latest`.
-
----
-<p align="center"><img src="docs/banners/results.svg" alt="Results" width="100%"></p>
-
-## 🏁 Results
-
-| Measure | Outcome |
+| Configuration | State location |
 |---|---|
-| Image size | 1.72 GB → 190 MB (about 89% smaller) |
-| Tags on Docker Hub | `v1`, `v2`, `latest`, `7f38730`, `5729d8e` |
-| Failure handled | Port mismatch found from logs |
-| Recovery | Rolled back to `v1` without a rebuild |
+| modules/backend-bootstrap | Local file (keep it safe, never commit it) |
+| envs/dev | S3 key `envs/dev/terraform.tfstate` |
+| envs/import-demo | S3 key `envs/import-demo/terraform.tfstate` |
+| standalone | Local first, then moved to S3 key `standalone/terraform.tfstate` |
 
-**Skills:** Dockerfile writing · image optimization · multi-stage builds · tagging strategy · Docker Hub · port mapping · `docker exec` · log-based troubleshooting · rollback · Git and GitHub
+## Core theory
+| Term | Simple meaning |
+|---|---|
+| Resource | Something Terraform creates and manages |
+| Data source | Reads or builds information. It does not create AWS infrastructure |
+| Module | Reusable group of Terraform files |
+| Root module | The folder where I run Terraform |
+| Variable / output | A value going in / a value shown or shared |
+| State | Terraform's record of managed resources |
+| Backend | Where the state is stored |
+| State lock | Stops two runs using the same state at the same time |
+| Drift | Real resources differ from Terraform because of an outside change |
+| Import | Records an existing resource in state |
 
----
+| Command | What it does |
+|---|---|
+| `terraform init` | Prepares the folder: backend, providers and modules |
+| `terraform validate` | Checks that the configuration is valid |
+| `terraform plan` | Shows proposed changes |
+| `terraform apply` | Makes the approved changes |
+| `terraform state list` | Lists what the state tracks |
+| `terraform plan -destroy` | Previews a destroy |
+| `terraform destroy` | Removes resources managed in this state |
+| `terraform import` | Adds an existing resource to state |
+| `terraform init -migrate-state` | Moves state to a new backend |
 
-<p align="center"><b>Jhansi Bukke · DevOps Engineer</b><br>
-<sub>Sample app and base Dockerfile from my trainer's repository: <a href="https://github.com/ankit20000/Docker">ankit20000/Docker</a></sub></p>
+Terraform commands use the current folder and its state. AWS CLI list commands query the account and region, whatever the folder is.
+
+## Before you run
+- Terraform 1.10 or newer (needed for `use_lockfile`), AWS CLI, Git.
+- AWS credentials set with `aws configure`. Check with `aws sts get-caller-identity`.
+- These resources can cost money. The NAT gateway, load balancer, servers, disks and public IPv4 addresses are examples.
+- S3 bucket names are global. Use your own bucket name, and change it in every `backend` block (`envs/dev`, `envs/import-demo`, `standalone/main.tf`).
+
+### 1. Bootstrap (once)
+```bash
+cd modules/backend-bootstrap
+terraform init
+terraform plan -var="state_bucket_name=<your-unique-bucket-name>"
+terraform apply -var="state_bucket_name=<your-unique-bucket-name>"
+```
+
+### 2. Dev environment
+Create a secret in AWS Secrets Manager. Put only its ARN in `envs/dev/terraform.tfvars` (ignored by Git):
+```hcl
+app_secret_arn = "<your-secret-arn>"
+```
+```bash
+cd envs/dev
+terraform init
+terraform validate
+terraform plan
+terraform apply
+curl -i "http://$(terraform output -raw alb_dns_name)/health"
+terraform plan -destroy
+terraform destroy
+```
+
+### 3. Standalone
+It needs the state bucket. To use local state only, remove the `backend "s3"` block before the first `init`.
+```bash
+cd standalone
+terraform init
+terraform validate
+terraform plan
+terraform apply
+curl -i --max-time 10 "$(terraform output -raw web_url)"
+terraform destroy
+```
+Wait 2 to 3 minutes after apply before testing the page.
+
+## Steps 1 to 14
+
+### Step 1: Tools and AWS access
+**Theory:** Terraform needs an AWS identity. I used the IAM user `terraform-jb-user`, not the root user. It has `AdministratorAccess` because this is a learning account. In a company, use least privilege and temporary credentials.
+```bash
+terraform version
+aws --version
+git --version
+aws configure
+aws sts get-caller-identity
+```
+I rotated the access key and set a $5 monthly AWS Budget. A budget alert does not stop resources or spending. [Notes](docs/step-01-environment-setup-and-aws-access.md)
+
+### Step 2: My own repository
+**Theory:** Git saves versions of the code. `.gitignore` keeps untracked state files, `.tfvars` files and `.terraform/` out of Git.
+
+I copied the 5 modules, the dev environment and `.gitignore` into my project, committed and pushed to GitHub.
+```bash
+git status
+git remote -v
+git ls-files | grep -E '\.terraform/|tfstate|tfvars'
+```
+No output from the last command means nothing matched. [Notes](docs/step-02-source-code-and-git-repository.md)
+
+### Step 3: Remote state backend
+**Theory:** the S3 bucket must exist before another configuration can use it, so a bootstrap folder creates it first.
+
+5 resources: S3 bucket, versioning, default encryption, public access block and a DynamoDB table. Dev locks with the S3 lock file, not the DynamoDB table.
+```bash
+cd modules/backend-bootstrap
+terraform init
+terraform validate
+terraform state list
+terraform plan -var="state_bucket_name=jb-tfstate-aps1-d14j2"
+```
+Replay result: 5 resources, No changes. [Notes](docs/step-03-remote-state-backend.md)
+
+### Step 4: Network module
+**Theory:** a public subnet has a route to an internet gateway. A private subnet does not. A NAT gateway gives private subnets outbound access. `count` makes several resources from one block.
+
+I changed the Availability Zones to ap-south-1a, 1b and 1c. VPC CIDR is 10.0.0.0/16. One NAT gateway is used to reduce cost. [Notes](docs/step-04-network-module-region.md)
+
+### Step 5: Dev network deployment
+**Theory:** `envs/dev` is the root module. It calls child modules and passes values to them.
+```bash
+cd envs/dev
+terraform init
+terraform validate
+terraform plan
+terraform apply
+terraform state list
+terraform plan
+terraform destroy
+```
+Result: 18 added, then No changes, state object present in S3, 18 destroyed. In the replay I loaded older file versions from Git history to turn modules on one at a time. [Notes](docs/step-05-dev-network-deployment.md)
+
+### Step 6: Security module
+**Theory:** an IAM role gives a server temporary credentials, so no access keys are stored on it. A security group is a stateful firewall.
+
+- The role can use Session Manager messaging (all resources), write logs under `/jb-app-dev/`, and read one secret.
+- The ALB group allows 80 and 443 from the internet.
+- The app group allows 8080 only from the ALB group.
+
+Result: 24 added (18 network + 6 security). State: 26 entries (24 resources + 2 data sources). [Notes](docs/step-06-security-module.md)
+
+### Step 7: Load balancer module
+**Theory:** a listener receives requests on a port. A target group holds the servers that receive them. A health check decides if a target can receive traffic (`/health`, code 200).
+```bash
+curl -i "http://$(terraform output -raw alb_dns_name)"
+```
+Result: 3 added. State: 29 entries. The page returned **503**, which was expected because no app servers existed yet. [Notes](docs/step-07-alb-module.md)
+
+### Step 8: Compute module
+**Theory:** a launch template says how to create a server. An Auto Scaling Group decides how many run and where.
+
+- Amazon Linux 2023, t3.micro, private subnets, no public IP.
+- A start-up script runs a small Python web server on port 8080.
+- Changes to the reference code: public AMI instead of a custom image I did not have, a new web server script, and an `app_port` variable.
+- Health check grace period raised from 60 to 120 seconds.
+
+Result: 3 added, 2 servers running. State: 33 entries (30 resources + 3 data sources). [Notes](docs/step-08-compute-module.md)
+
+### Step 9: App verification and self-healing
+**Theory:** EC2 status checks test the instance and the system under it. Target health checks test the app response.
+```bash
+curl -i "http://$(terraform output -raw alb_dns_name)/health"
+for i in 1 2 3 4 5 6; do curl -s "http://$(terraform output -raw alb_dns_name)"; done
+```
+Result: 200 OK, replies from 2 servers. I terminated one server, and the Auto Scaling Group launched a replacement. [Notes](docs/step-09-app-verification.md)
+
+### Step 10: State and locking
+**Theory:** a lock stops two runs from using the same state together. With `use_lockfile = true`, S3 holds a `.tflock` file while the lock is held.
+
+- Terminal 1: run `terraform apply -var="app_port=8081"` and wait at the approval question.
+- Terminal 2: run `terraform plan`. It fails with `Error acquiring the state lock`.
+- Terminal 1: type **no**.
+
+The VPC ID and CIDR matched between state and AWS. I also hit a partial apply (see Troubleshooting). [Notes](docs/step-10-state-and-lock.md)
+
+### Step 11: Drift
+**Theory:** drift means real resources no longer match Terraform because of a change made outside it.
+
+I deleted the ALB HTTP:80 listener in the AWS console. The app could not be reached. `terraform plan` showed the listener would be created, and `terraform apply` restored it. A server count change that existed before the demo was also in the plan. Afterwards: No changes and 200 OK. [Notes](docs/drift-demo.md)
+
+### Step 12: Import
+**Theory:** import records an existing resource in state without creating it again. The command does not write the code.
+```bash
+aws s3api create-bucket --bucket jb-import-demo-aps1-d14j2 --region ap-south-1 \
+  --create-bucket-configuration LocationConstraint=ap-south-1
+cd envs/import-demo
+terraform init
+terraform plan
+terraform import aws_s3_bucket.imported jb-import-demo-aps1-d14j2
+terraform plan
+terraform apply
+terraform destroy
+```
+Run these commands from the project folder, with your own bucket name in the command and the code. In my practice, the first plan used a temporary resource block with only the bucket name (1 to add). After import it showed No changes. I then restored the committed code, added 2 tags with apply, verified them and destroyed the demo bucket. With the committed code, a plan right after import may show the tag change. [Notes](docs/step-12-terraform-import.md)
+
+### Step 13: Destroy and cleanup
+**Theory:** destroy manages only what is in that state. Preview it, then verify in AWS.
+```bash
+cd envs/dev
+terraform state list | wc -l
+terraform plan -destroy
+terraform destroy
+terraform state list
+```
+Result: 30 destroyed, state empty. No load balancer, target group, Auto Scaling Group, active NAT gateway or Elastic IP was listed. Two volumes remained in the account. I did not check what they belong to and did not delete them. [Notes](docs/step-13-destroy-and-cleanup.md)
+
+### Step 14: Standalone and state migration
+**Theory:** `standalone` keeps the code in one folder without modules. State migration moves Terraform's state records to a new backend. It does not create a new server.
+
+Changes I made before apply:
+| Change | Reason |
+|---|---|
+| Removed the SSH rule and `ssh_cidr` | SSH was open to any IPv4 address by default and was not needed |
+| Amazon Linux 2 image filter changed to Amazon Linux 2023 | Amazon Linux 2 is past its end of support date |
+| Name prefix `jb-standalone` | My own naming |
+| Local backend changed to S3 (after apply) | State migration practice |
+
+```bash
+cd standalone
+terraform init
+terraform validate
+terraform plan
+terraform apply
+curl -i --max-time 10 "$(terraform output -raw web_url)"
+terraform state list
+# change backend "local" to backend "s3" in main.tf
+terraform init -migrate-state
+terraform plan
+terraform plan -destroy
+terraform destroy
+```
+Result: 7 added, 200 OK, 8 state entries (7 resources + 1 data source), state copied to S3, No changes after migration, 7 destroyed. [Notes](docs/step-14-standalone.md)
+
+| Point | standalone | envs/dev |
+|---|---|---|
+| Code | One folder | Modules and a root module |
+| State | Local, then S3 | S3 |
+| Servers | 1 EC2 | Auto Scaling Group |
+| Server subnet | Public | Private |
+| Load balancer and NAT | No | Yes |
+
+## Troubleshooting
+
+| Problem | Cause | Fix |
+|---|---|---|
+| State bucket name rejected | Capital letters in the name | Use lowercase |
+| `Module not installed` after enabling a module (first run) | Module not yet installed in the folder | Run `terraform init` again |
+| Plan blocked by required `app_secret_arn` while security was off | Required variable had no value | Temporary value, then the real ARN before applying security |
+| New servers judged unhealthy and replaced (first run) | 60 second grace period was too short | Raised to 120 seconds |
+| ALB returned 503 | No app servers registered yet (expected at Step 7) | Deploy compute |
+| Git push asked for a password after a VS Code update (first run) | Not recorded | Restarted VS Code, then used a GitHub token |
+
+### Apply timed out waiting for 2 healthy servers (Step 9)
+- **Error:** `want exactly 2 healthy instance(s) in Auto Scaling Group, have 1`
+- **Check:** ASG capacity, then scaling activity history (times are in UTC; India is UTC + 5:30).
+```bash
+aws autoscaling describe-auto-scaling-groups --auto-scaling-group-names jb-app-dev-asg --region ap-south-1
+aws autoscaling describe-scaling-activities --auto-scaling-group-name jb-app-dev-asg --region ap-south-1 --max-items 6
+```
+- **Found:** a low CPU alarm had reduced the desired count from 2 to 1. Why the apply did not get back to 2 was **not confirmed**.
+- **Workaround:** set minimum and desired to 2 with the AWS CLI for testing. This was a manual change outside Terraform.
+
+### Partial apply after the lock test (Step 10)
+- **Mistake:** I typed `yes` to a test apply with `app_port=8081`.
+- **Symptom:** a normal plan showed 3 changes. The app security group allowed 8081, but the target group still used 8080.
+- **Likely cause of the partial change (not confirmed):** the target group could not be replaced while the listener used it.
+- **Fix:** I compared AWS with the code, read the plan, then applied the normal code (3 changed).
+- **Checks:** No changes, security group on 8080, target health and `/health` 200 OK.
+- **Lesson:** Terraform does not automatically undo completed changes. Read the plan before typing `yes`. Use a harmless change for lock tests.
+
+### Elastic IP count went from 4 to 0 (Step 13)
+I expected 1 Elastic IP. AWS documentation says an Application Load Balancer uses [service-managed Elastic IPs](https://docs.aws.amazon.com/elasticloadbalancing/latest/application/application-load-balancers.html), one per enabled Availability Zone. Most likely 3 were for the load balancer and 1 for the NAT gateway. I did not check the owner of each address.
+
+### Local state file after migration (Step 14)
+After `init -migrate-state`, my old local `terraform.tfstate` stayed with the same size. The folder was configured to use S3, and plan showed No changes. Git ignores the old file. Do not assume migration removes the local copy.
+
+## Security
+- No access keys or passwords are stored in the code.
+- The code takes only the secret ARN. `terraform.tfvars` is not committed.
+- State files and `.terraform/` are ignored by Git. State can contain sensitive data.
+- The state bucket has versioning, default encryption and public access blocked.
+- App servers in dev have no public IP. Port 8080 is open only to the ALB security group.
+- Standalone has no SSH rule. Its port 80 is open to the internet for the practice page.
+- Both setups use HTTP only. HTTPS is not set up. The dev ALB security group also allows 443, but there is no 443 listener.
+- `.terraform.lock.hcl` is committed to record provider versions.
+
+## Limits and next improvements
+These are ideas. I have **not** built or tested them here.
+- HTTPS with a certificate
+- NAT gateway design that handles an Availability Zone failure
+- Golden AMI with Packer
+- A prod environment
+- CI/CD with OIDC, without stored keys
+- Least-privilege permissions for the Terraform identity
+- A decision on how Terraform should treat Auto Scaling's desired count
