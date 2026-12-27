@@ -8,10 +8,6 @@
 
 <p align="center"><img src="docs/architecture.svg" alt="Animated project flow: code, multi-stage build, Docker Hub, deploy v1, v2 fails, rollback" width="100%"></p>
 
-## 🏗 Architecture design
-
-<p align="center"><img src="docs/diagrams/system.svg" alt="Architecture design" width="100%"></p>
-
 **Contents:** [Goal](#-goal-and-purpose) · [Theory](#-theory-in-simple-words) · [Flow](#-project-flow) · [Structure](#-project-structure) · [Steps 1–10](#-build-it-step-by-step) · [Containers & exec](#-practical-a-two-containers-from-one-image) · [CMD, ENTRYPOINT, COPY, ADD](#-practical-b-cmd-vs-entrypoint-and-copy-vs-add) · [Troubleshooting](#-troubleshooting-log) · [Results](#-results)
 
 ---
@@ -51,13 +47,44 @@ I took a small Python Flask API and ran it through a release cycle the way a Dev
 
 ## 🔁 Project flow
 
-<p align="center"><img src="docs/diagrams/release-flow.svg" alt="Architecture design flow" width="100%"></p>
+```mermaid
+flowchart LR
+    A["👩‍💻 Code<br/>Flask + Git"] --> B["🏗️ Build<br/>multi-stage"]
+    B --> C["🏷️ Tag<br/>v1 · latest · SHA"]
+    C --> D["☁️ Docker Hub"]
+    D --> E["🚀 Deploy v1"]
+    E --> F["⚠️ Release v2<br/>wrong port"]
+    F --> G["🔍 docker logs"]
+    G --> H["⏪ Roll back to v1"]
+    H --> I["🛠️ Fix code<br/>commit + push"]
+    classDef p fill:#7c3aed,color:#fff,stroke:#fff
+    classDef b fill:#0369a1,color:#fff,stroke:#fff
+    classDef g fill:#15803d,color:#fff,stroke:#fff
+    classDef r fill:#b91c1c,color:#fff,stroke:#fff
+    class A,B,C p
+    class D,G b
+    class E,H,I g
+    class F r
+```
 
 **Tools:** Docker · Docker Hub · Git · GitHub · Ubuntu (WSL) · VS Code · Jira
 
 ## 🗂 Project structure
 
-<p align="center"><img src="docs/diagrams/structure.svg" alt="Project structure" width="100%"></p>
+```text
+docker-optimize-rollback/
+├── backend/
+│   ├── app.py                  # Flask API, port 5000
+│   ├── Dockerfile              # Optimized: python:3.10-slim
+│   ├── Dockerfile.single       # Before: full image + extra tools
+│   ├── Dockerfile.multistage   # Build stage + small runtime stage
+│   ├── Dockerfile.entrypoint   # CMD vs ENTRYPOINT practical
+│   └── .dockerignore
+├── labs/copy-add/              # COPY vs ADD practical
+├── docs/                       # Architecture, banners, screenshots, notes
+├── Frontend/ and other files   # Trainer's class files, not part of this project
+└── README.md
+```
 
 ---
 <p align="center"><img src="docs/banners/steps.svg" alt="Build It Step by Step" width="100%"></p>
@@ -69,23 +96,6 @@ Yellow boxes mark my commands and results. Red boxes mark errors.
 ### Step 1 · Check the tools
 
 **Why:** Confirm Docker and Git work before starting.
-
-**What we do in this step:**
-
-1. Install Docker and Git on Ubuntu (WSL).
-2. Check both versions.
-3. Run a test image to confirm Docker works.
-
-**Install (only if not installed already):**
-
-```bash
-sudo apt update
-sudo apt install -y git docker.io
-sudo service docker start
-sudo usermod -aG docker $USER   # then close and reopen the terminal
-```
-
-**Check:**
 
 ```bash
 docker --version
@@ -105,13 +115,6 @@ docker run hello-world
 
 **Why:** I need a registry for images and a repository for code. Variables save retyping usernames. Access tokens are used instead of passwords and are never stored in the repo.
 
-**What we do in this step:**
-
-1. Create a Docker Hub account and a GitHub account.
-2. Create an empty public repository on GitHub.
-3. Create access tokens to use as passwords.
-4. Save both usernames in the terminal.
-
 ```bash
 export DH=<dockerhub-username>
 export GH=<github-username>
@@ -129,12 +132,6 @@ echo $DH $GH
 ### Step 3 · Get the app into my own repository
 
 **Why:** I started from my trainer's sample app, removed its Git history and linked the folder to my GitHub repository.
-
-**What we do in this step:**
-
-1. Download the sample app into your project folder.
-2. Remove the old Git history.
-3. Start your own Git repository and link it to GitHub.
 
 ```bash
 cd ~
@@ -162,13 +159,6 @@ code .
 ### Step 4 · Write the Dockerfiles
 
 **Why:** To prove an image got smaller, I need a heavy "before" file, an optimized file and a multi-stage file for the same app.
-
-**What we do in this step:**
-
-1. Go to the backend folder.
-2. Write a heavy Dockerfile (the 'before').
-3. Write a multi-stage Dockerfile (the 'after').
-4. Add .dockerignore to keep extra files out.
 
 ```bash
 cd ~/docker-optimize-rollback/backend
@@ -224,12 +214,6 @@ ls -a
 
 **Why:** Measure, do not assume.
 
-**What we do in this step:**
-
-1. Build three images from the same app.
-2. Compare their sizes.
-3. Run the smallest one and test it.
-
 ```bash
 docker build -f Dockerfile.single     -t flask-api:single .
 docker build -f Dockerfile            -t flask-api:optimized .
@@ -270,13 +254,6 @@ The base image made the biggest difference. Multi-stage saved another 14 MB, a s
 ### Step 6 · Commit, tag and push v1
 
 **Why:** The Git commit ID as a tag ties an image to the exact code. `docker tag` adds a name to the same image and copies nothing.
-
-**What we do in this step:**
-
-1. Save the code in Git and note the commit ID.
-2. Log in to Docker Hub.
-3. Build v1 and give it three tags.
-4. Push all three tags.
 
 ```bash
 cd ~/docker-optimize-rollback
@@ -336,12 +313,6 @@ docker rmi your_jhansi977/flask-api:v1 your_jhansi977/flask-api:latest your_jhan
 
 **Why:** Run the exact version from the registry tag.
 
-**What we do in this step:**
-
-1. Remove any old container.
-2. Run v1 from Docker Hub.
-3. Check that the app answers.
-
 ```bash
 cd ~/docker-optimize-rollback/backend
 export DH=jhansi977
@@ -362,13 +333,6 @@ curl localhost:5000
 ### Step 8 · Release v2 and watch it fail
 
 **Why:** I changed the message and also changed the port from 5000 to 5001, to simulate a bad release.
-
-**What we do in this step:**
-
-1. Change the message and the port in the code.
-2. Build and push v2.
-3. Replace v1 with v2.
-4. Test it, then read the logs to find the fault.
 
 ```bash
 sed -i 's/Hello from Backend API/Hello from Backend API v2/; s/port=5000/port=5001/' app.py
@@ -423,12 +387,6 @@ Running on http://172.17.0.2:5001
 
 **Why:** Restore service first, fix second.
 
-**What we do in this step:**
-
-1. Remove the broken v2 container.
-2. Run v1 again.
-3. Fix the port in the code and commit.
-
 ```bash
 docker stop api && docker rm api
 docker run -d --name api -p 5000:5000 $DH/flask-api:v1
@@ -462,12 +420,6 @@ git log --oneline
 
 **Why:** Code and documentation belong together. A stopped container can be started again later.
 
-**What we do in this step:**
-
-1. Stop the container.
-2. Commit the README.
-3. Push the project to GitHub.
-
 ```bash
 docker stop api
 cd ~/docker-optimize-rollback
@@ -496,11 +448,6 @@ git push -u origin main
 ### A1 · Run two containers
 
 **Why:** One image can run many containers. They can share a container port, but each needs its own host port.
-
-**What we do in this step:**
-
-1. Run two containers from the v1 image on two ports.
-2. Test both.
 
 ```bash
 docker ps
@@ -532,11 +479,6 @@ curl localhost:5001
 
 **Why:** Debug a running container without stopping it.
 
-**What we do in this step:**
-
-1. Open a shell inside the running container.
-2. Check the folder, user and Python version.
-
 ```bash
 docker exec -it api /bin/bash
 pwd
@@ -562,11 +504,6 @@ docker exec api2 ls /app
 
 **Why:** Keep a record next to the code.
 
-**What we do in this step:**
-
-1. Write your notes in the docs folder.
-2. Commit and push them.
-
 ```bash
 git add docs/part-a-two-containers-exec.md
 git commit -m "Add Part A notes: two containers and docker exec"
@@ -589,11 +526,6 @@ git push
 
 **Why:** Anything typed after the image name replaces CMD.
 
-**What we do in this step:**
-
-1. Check the CMD line in the Dockerfile.
-2. Run the image with a different command.
-
 ```bash
 grep -n -E "CMD|ENTRYPOINT" Dockerfile.multistage
 docker run --rm $DH/flask-api:v1 python --version
@@ -609,11 +541,6 @@ docker run --rm $DH/flask-api:v1 ls /app
 ### B2 · ENTRYPOINT stays fixed
 
 **Why:** Words typed after the image name are added to ENTRYPOINT.
-
-**What we do in this step:**
-
-1. Create a Dockerfile with ENTRYPOINT.
-2. Build it and test three ways.
 
 ```bash
 sed 's/^CMD .*/ENTRYPOINT ["python"]\nCMD ["app.py"]/' Dockerfile.multistage > Dockerfile.entrypoint
@@ -642,12 +569,6 @@ docker rm -f api3
 ### B3 · COPY vs ADD
 
 **Why:** COPY copies files as they are. ADD also unpacks a local archive.
-
-**What we do in this step:**
-
-1. Make a small archive.
-2. Use COPY and ADD on it.
-3. Compare the results.
 
 ```bash
 mkdir -p ~/docker-optimize-rollback/labs/copy-add
